@@ -90,9 +90,16 @@ struct editorConfig
     time_t statusmsg_time;
     struct editorSyntax *syntax;
     struct termios orig_termios;
+    int selecting;
+    int sel_sx, sel_sy;
+    int sel_ex, sel_ey;
+    char *clipboard;   // review
+    int clipboard_len; // review
 };
 
 struct editorConfig E;
+
+// TODO Copy line into clipboard and paste into editor
 
 /*** filetypes ***/
 
@@ -655,6 +662,34 @@ void editorDelChar()
     }
 }
 
+// Function to copy selected text from a 2D array of strings (the editor's buffer)
+char *copySelectedText(int startRow, int startCol, int endRow, int endCol, char **buffer, int numRows) {
+    // Allocate a buffer for the copied text
+    int maxBufferSize = 1024; // Example size, depending on your text limits
+    char *copiedText = (char *)malloc(maxBufferSize);
+    int currentPos = 0;
+    
+    // Copy from the starting row to the ending row
+    for (int row = startRow; row <= endRow; ++row) {
+        // Determine the start and end positions in the current row
+        int start = (row == startRow) ? startCol : 0;  // start from startCol in the first row
+        int end = (row == endRow) ? endCol : strlen(buffer[row]) - 1;  // end at endCol in the last row
+
+        // Copy the content from this row to the copiedText buffer
+        for (int col = start; col <= end; ++col) {
+            copiedText[currentPos++] = buffer[row][col];
+        }
+
+        // If we are still within the selected range, add a newline (except for the last row)
+        if (row != endRow) {
+            copiedText[currentPos++] = '\n';
+        }
+    }
+
+    copiedText[currentPos] = '\0'; // Null terminate the string
+    return copiedText;
+}
+
 /*** file i/o ***/
 
 char *editorRowsToString(int *buflen)
@@ -964,6 +999,13 @@ void editorDrawStatusBar(struct abuf *ab)
                        E.dirty ? "(modified)" : "");
     int rlen = snprintf(rstatus, sizeof(rstatus), "%s | %d/%d",
                         E.syntax ? E.syntax->filetype : "no ft", E.cy + 1, E.numrows);
+    //this code is temporary
+                        snprintf(status, sizeof(status),
+    "cx=%d cy=%d sel=%d (%d,%d)->(%d,%d)",
+    E.cx, E.cy, E.selecting,
+    E.sel_sx, E.sel_sy,
+    E.sel_ex, E.sel_ey);
+// temporary
     if (len > E.screencols)
         len = E.screencols;
     abAppend(ab, status, len);
@@ -1121,6 +1163,12 @@ void editorMoveCursor(int key)
     {
         E.cx = rowlen;
     }
+
+    if (E.selecting) {
+    E.sel_ex = E.cx;
+    E.sel_ey = E.cy;
+}
+
 }
 
 void editorProcessKeypress()
@@ -1154,6 +1202,16 @@ void editorProcessKeypress()
     case END_KEY:
         if (E.cy < E.numrows)
             E.cx = E.row[E.cy].size;
+        break;
+    case CTRL_KEY('c'):
+        E.selecting = 1;
+        E.sel_sx = E.cx;
+        E.sel_sy = E.cy;
+        E.sel_ex = E.cx;
+        E.sel_ey = E.cy;
+        break;
+    case CTRL_KEY('v'):
+        //paste from clipboard
         break;
     case CTRL_KEY('f'):
         editorFind();
@@ -1192,6 +1250,10 @@ void editorProcessKeypress()
 
     case CTRL_KEY('l'):
     case '\x1b':
+        //Esc
+        E.selecting = 0;
+
+        //save into clipboard
         break;
     default:
         editorInsertChar(c);
@@ -1214,6 +1276,15 @@ void initEditor()
     E.statusmsg[0] = '\0';
     E.statusmsg_time = 0;
     E.syntax = NULL;
+
+    E.sel_sx = 0;
+    E.sel_sy = 0;
+    E.sel_ex = 0;
+    E.sel_ey = 0;
+
+    E.clipboard = NULL;
+    E.clipboard_len = 0;
+
 
     if (getWindowSize(&E.screenrows, &E.screencols) == -1)
         die("getWindowSize");
