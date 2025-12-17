@@ -90,11 +90,12 @@ struct editorConfig
     time_t statusmsg_time;
     struct editorSyntax *syntax;
     struct termios orig_termios;
+
     int selecting;
     int sel_sx, sel_sy;
     int sel_ex, sel_ey;
-    char *clipboard;   // review
-    int clipboard_len; // review
+    char *clipboard;   
+    int clipboard_len; 
 };
 
 struct editorConfig E;
@@ -661,7 +662,7 @@ void editorDelChar()
         E.cy--;
     }
 }
-
+/*
 // Function to copy selected text from a 2D array of strings (the editor's buffer)
 char *copySelectedText(int startRow, int startCol, int endRow, int endCol, char **buffer, int numRows) {
     // Allocate a buffer for the copied text
@@ -689,6 +690,7 @@ char *copySelectedText(int startRow, int startCol, int endRow, int endCol, char 
     copiedText[currentPos] = '\0'; // Null terminate the string
     return copiedText;
 }
+    */
 
 /*** file i/o ***/
 
@@ -905,38 +907,29 @@ void editorScroll()
     }
 }
 
-void editorDrawRows(struct abuf *ab)
-{
+void editorDrawRows(struct abuf *ab) {
     int y;
-    for (y = 0; y < E.screenrows; y++)
-    {
+    for (y = 0; y < E.screenrows; y++) {
         int filerow = y + E.rowoff;
-        if (filerow >= E.numrows)
-        {
-            if (E.numrows == 0 && y == E.screenrows / 3)
-            {
+        if (filerow >= E.numrows) {
+            if (E.numrows == 0 && y == E.screenrows / 3) {
                 char welcome[80];
                 int welcomelen = snprintf(welcome, sizeof(welcome),
                                           "Sand editor -- version %s", SAND_VERSION);
                 if (welcomelen > E.screencols)
                     welcomelen = E.screencols;
                 int padding = (E.screencols - welcomelen) / 2;
-                if (padding)
-                {
+                if (padding) {
                     abAppend(ab, "~", 1);
                     padding--;
                 }
                 while (padding--)
                     abAppend(ab, " ", 1);
                 abAppend(ab, welcome, welcomelen);
-            }
-            else
-            {
+            } else {
                 abAppend(ab, "~", 1);
             }
-        }
-        else
-        {
+        } else {
             int len = E.row[filerow].rsize - E.coloff;
             if (len < 0)
                 len = 0;
@@ -946,35 +939,46 @@ void editorDrawRows(struct abuf *ab)
             unsigned char *hl = &E.row[filerow].hl[E.coloff];
             int current_color = -1;
             int j;
-            for (j = 0; j < len; j++)
-            {
-                if (iscntrl(c[j]))
-                {
+            for (j = 0; j < len; j++) {
+                // Check if (filerow, j) is within the selection region
+                int is_selected = 0;
+                if (E.selecting) {
+                    // If the cursor is within the selection bounds
+                    if ((filerow > E.sel_sy && filerow < E.sel_ey) ||
+                        (filerow == E.sel_sy && filerow != E.sel_ey && j >= E.sel_sx ) ||
+                        (filerow != E.sel_sy && filerow == E.sel_ey && j <= E.sel_ex ) ||
+                        (filerow == E.sel_sy && filerow == E.sel_ey && j >= E.sel_sx && j <= E.sel_ex)) {
+                        is_selected = 1;
+                    }
+                }
+
+                // Apply highlight if it's part of the selection
+                if (is_selected) {
+                    abAppend(ab, "\x1b[7m", 4);  // Reverse video (invert colors)
+                }
+
+                // Handle control characters
+                if (iscntrl(c[j])) {
                     char sym = (c[j] <= 26) ? '@' + c[j] : '?';
                     abAppend(ab, "\x1b[7m", 4);
                     abAppend(ab, &sym, 1);
                     abAppend(ab, "\x1b[m", 3);
-                    if (current_color != -1)
-                    {
+                    if (current_color != -1) {
                         char buf[16];
                         int clen = snprintf(buf, sizeof(buf), "\x1b[%dm", current_color);
                         abAppend(ab, buf, clen);
                     }
-                }
-                else if (hl[j] == HL_NORMAL)
-                {
-                    if (current_color != -1)
-                    {
+                } else if (hl[j] == HL_NORMAL) {
+                    // If not selected, render normally
+                    if (current_color != -1) {
                         abAppend(ab, "\x1b[39m", 5);
                         current_color = -1;
                     }
                     abAppend(ab, &c[j], 1);
-                }
-                else
-                {
+                } else {
+                    // Apply syntax highlighting
                     int color = editorSyntaxToColor(hl[j]);
-                    if (color != current_color)
-                    {
+                    if (color != current_color) {
                         current_color = color;
                         char buf[16];
                         int clen = snprintf(buf, sizeof(buf), "\x1b[%dm", color);
@@ -982,13 +986,19 @@ void editorDrawRows(struct abuf *ab)
                     }
                     abAppend(ab, &c[j], 1);
                 }
+
+                // Reset highlight after rendering the character
+                if (is_selected) {
+                    abAppend(ab, "\x1b[m", 3);  // Reset highlight (end reverse video)
+                }
             }
-            abAppend(ab, "\x1b[39m", 5);
+            abAppend(ab, "\x1b[39m", 5);  // Reset text color to normal
         }
-        abAppend(ab, "\x1b[K", 3);
-        abAppend(ab, "\r\n", 2);
+        abAppend(ab, "\x1b[K", 3);  // Clear to end of line
+        abAppend(ab, "\r\n", 2);     // Move to next line
     }
 }
+
 
 void editorDrawStatusBar(struct abuf *ab)
 {
@@ -1203,12 +1213,16 @@ void editorProcessKeypress()
         if (E.cy < E.numrows)
             E.cx = E.row[E.cy].size;
         break;
-    case CTRL_KEY('c'):
+    case CTRL_KEY(' '):
         E.selecting = 1;
         E.sel_sx = E.cx;
         E.sel_sy = E.cy;
         E.sel_ex = E.cx;
         E.sel_ey = E.cy;
+        break;
+    case CTRL_KEY('c'):
+        //review
+        
         break;
     case CTRL_KEY('v'):
         //paste from clipboard
